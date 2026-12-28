@@ -3,7 +3,11 @@ name = "orixin-skills-manager"
 version = "0.1.0"
 description = "Desktop manager for Orixin Labs AI skills"
 authors = ["Orixin Labs"]
+license = "MIT"
 edition = "2024"
+
+[package.metadata]
+copyright = "Copyright (c) 2026 Orixin Labs"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -32,3 +36,9 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+[target."cfg(windows)".dev-dependencies]
+junction = "2.1.0"
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_SystemServices"] }

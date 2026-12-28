@@ -1,23 +1,34 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { Cpu, FolderGit2, FolderOpen, FolderSync, PanelBottom, Power, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { RefreshCw } from "lucide-react";
 import { version as packageVersion } from "../package.json";
-import { EnvironmentCard, MonoBadge, PresenceBadge } from "./components/EnvironmentCard";
-import { IpcStatusCard } from "./components/IpcStatusCard";
-import { getEnvironmentStatus, type EnvironmentResult, type EnvironmentStatus } from "./lib/tauri";
+import markUrl from "./assets/orixin-labs-mark.png";
+import { AboutPage } from "./components/AboutPage";
+import { AgentLinksPage } from "./components/AgentLinksPage";
+import { OverviewPage } from "./components/OverviewPage";
+import { Sidebar, type AppSection } from "./components/Sidebar";
+import { SkillsPage } from "./components/SkillsPage";
+import { SourcesPage } from "./components/SourcesPage";
+import { Notice, StatusPill } from "./components/ui";
+import { scanInventory, type InventoryResult } from "./lib/tauri";
+import type { InventorySnapshot } from "./lib/types";
 
-const MILESTONES = [
-  { icon: PanelBottom, label: "System Tray" },
-  { icon: Power, label: "Non-Admin Autostart" },
-  { icon: FolderSync, label: "Atomic Skill Sync" },
-];
+const SECTION_TITLES: Record<AppSection, string> = {
+  overview: "Overview",
+  skills: "Skills",
+  sources: "Sources",
+  "agent-links": "Agent Links",
+  about: "About",
+};
 
 function App() {
-  const [result, setResult] = useState<EnvironmentResult | null>(null);
+  const [active, setActive] = useState<AppSection>("overview");
+  const [result, setResult] = useState<InventoryResult | null>(null);
   const [loading, setLoading] = useState(true);
 
   const refresh = useCallback(async () => {
     setLoading(true);
-    setResult(await getEnvironmentStatus());
+    const nextResult = await scanInventory();
+    setResult(nextResult);
     setLoading(false);
   }, []);
 
@@ -25,104 +36,104 @@ function App() {
     void refresh();
   }, [refresh]);
 
-  const status = result?.kind === "connected" ? result.status : null;
+  const snapshot: InventorySnapshot | null =
+    result?.kind === "connected" ? result.snapshot : null;
 
-  function detail(render: (status: EnvironmentStatus) => ReactNode) {
-    if (status) {
-      return render(status);
+  function renderSection() {
+    if (active === "about") {
+      return <AboutPage snapshot={snapshot} version={packageVersion} markUrl={markUrl} />;
     }
-    if (!result) {
+    if (!snapshot) {
       return (
-        <>
-          <span className="sr-only">Loading</span>
-          <span className="h-5 w-3/4 animate-pulse rounded-md bg-slate-100 motion-reduce:animate-none" />
-          <span className="h-5 w-1/2 animate-pulse rounded-md bg-slate-100 motion-reduce:animate-none" />
-        </>
+        <div className="empty-workspace">
+          <div className="empty-orbit"><span /></div>
+          <h2>{loading ? "Reading local inventory" : "Inventory unavailable"}</h2>
+          <p>
+            {loading
+              ? "Checking the canonical skills folder and CLI lockfile."
+              : "The inventory view will appear when the native scanner is available."}
+          </p>
+        </div>
       );
     }
-    return (
-      <p className="text-slate-500">
-        {result.kind === "preview" ? "Not available in browser preview." : "Could not be read."}
-      </p>
-    );
+    switch (active) {
+      case "overview":
+        return (
+          <OverviewPage
+            snapshot={snapshot}
+            onBrowseSkills={() => setActive("skills")}
+            onBrowseLinks={() => setActive("agent-links")}
+          />
+        );
+      case "skills":
+        return <SkillsPage skills={snapshot.skills} />;
+      case "sources":
+        return <SourcesPage snapshot={snapshot} />;
+      case "agent-links":
+        return <AgentLinksPage snapshot={snapshot} />;
+    }
   }
 
   return (
-    <div className="flex min-h-screen flex-col">
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-6 py-4">
-          <div className="flex items-center gap-3">
-            <h1 className="text-xl font-semibold tracking-tight">Orixin Skills Manager</h1>
-            <MonoBadge>v{status?.app_version ?? packageVersion}</MonoBadge>
+    <div className="app-shell">
+      <Sidebar
+        active={active}
+        canonicalPath={snapshot?.canonicalSkillsDir ?? null}
+        onNavigate={setActive}
+        markUrl={markUrl}
+      />
+      <div className="main-column">
+        <header className="topbar">
+          <div className="breadcrumb">
+            <span>Workspace</span>
+            <span className="breadcrumb-divider">/</span>
+            <strong>{SECTION_TITLES[active]}</strong>
           </div>
-          <button
-            type="button"
-            onClick={() => void refresh()}
-            disabled={loading}
-            className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 shadow-xs hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-default disabled:opacity-60"
-          >
-            <RefreshCw
-              aria-hidden="true"
-              className={`size-4 ${loading ? "animate-spin motion-reduce:animate-none" : ""}`}
-            />
-            Refresh
-          </button>
-        </div>
-      </header>
+          <div className="topbar-actions">
+            <StatusPill tone={snapshot ? "good" : "neutral"}>
+              <span className="status-live-dot" />
+              {snapshot ? "Local scan" : "Read only"}
+            </StatusPill>
+            <button
+              type="button"
+              className="refresh-button"
+              onClick={() => void refresh()}
+              disabled={loading}
+              aria-busy={loading}
+            >
+              <RefreshCw
+                aria-hidden="true"
+                size={15}
+                className={loading ? "refresh-spinning" : ""}
+              />
+              <span>Refresh</span>
+            </button>
+          </div>
+        </header>
 
-      <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4 px-6 py-6">
-        <IpcStatusCard result={result} />
-
-        <div className="grid gap-4 md:grid-cols-3">
-          <EnvironmentCard icon={Cpu} title="OS & Architecture">
-            {detail(({ os, arch }) => (
-              <div className="flex flex-wrap gap-2">
-                <MonoBadge>{os}</MonoBadge>
-                <MonoBadge>{arch}</MonoBadge>
-              </div>
-            ))}
-          </EnvironmentCard>
-
-          <EnvironmentCard icon={FolderOpen} title="Global Skills Directory">
-            <MonoBadge>~/.agents/skills</MonoBadge>
-            {detail(({ agents_skills_path, agents_skills_exists }) => (
-              <>
-                <PresenceBadge found={agents_skills_exists} />
-                {agents_skills_path ? (
-                  <MonoBadge>{agents_skills_path}</MonoBadge>
-                ) : (
-                  <p>The home directory could not be determined.</p>
-                )}
-              </>
-            ))}
-          </EnvironmentCard>
-
-          <EnvironmentCard icon={FolderGit2} title="Local OrixinSkills Repo">
-            {detail(({ sibling_repo_path, sibling_repo_exists }) => (
-              <>
-                <PresenceBadge found={sibling_repo_exists} />
-                {sibling_repo_path ? (
-                  <MonoBadge>{sibling_repo_path}</MonoBadge>
-                ) : (
-                  <p>No OrixinSkills folder near the app or working directory.</p>
-                )}
-              </>
-            ))}
-          </EnvironmentCard>
-        </div>
-      </main>
-
-      <footer className="mx-auto flex w-full max-w-5xl flex-wrap items-center gap-x-5 gap-y-2 px-6 py-4 text-xs text-slate-500">
-        <span className="font-medium">Planned next</span>
-        <ul className="flex flex-wrap gap-x-5 gap-y-2">
-          {MILESTONES.map(({ icon: Icon, label }) => (
-            <li key={label} className="flex items-center gap-1.5">
-              <Icon aria-hidden="true" className="size-3.5" />
-              {label}
-            </li>
-          ))}
-        </ul>
-      </footer>
+        <main className="page-scroll">
+          <div className="page-wrap">
+            {result?.kind === "preview" && (
+              <Notice kind="info" title="Native scan is unavailable">
+                Open the desktop app with <code>npm run tauri dev</code> to read local skill data.
+              </Notice>
+            )}
+            {result?.kind === "error" && (
+              <Notice kind="error" title="Inventory scan failed">{result.message}</Notice>
+            )}
+            {snapshot?.lockfileError && (
+              <Notice kind="info" title="Lockfile metadata unavailable">
+                {snapshot.lockfileError}. The disk inventory is shown, but source counts may be incomplete.
+              </Notice>
+            )}
+            {renderSection()}
+          </div>
+        </main>
+        <footer className="app-footer">
+          <span>Orixin Skills Manager <span className="footer-separator">/</span> v{packageVersion}</span>
+          <span>Local data stays on this device</span>
+        </footer>
+      </div>
     </div>
   );
 }

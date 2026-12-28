@@ -2,6 +2,9 @@
   "name": "orixin-skills-manager",
   "private": true,
   "version": "0.1.0",
+  "author": "Orixin Labs",
+  "copyright": "Copyright (c) 2026 Orixin Labs",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -10,7 +13,6 @@
     "tauri": "tauri"
   },
   "dependencies": {
-    "@fontsource-variable/outfit": "^6.0.0",
     "@tauri-apps/api": "^2.13.0",
     "lucide-react": "^1.96.0",
     "react": "^19.3.1",

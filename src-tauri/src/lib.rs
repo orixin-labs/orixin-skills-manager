@@ -6,7 +6,9 @@ mod services;
 pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
-            commands::env::get_environment_status
+            commands::inventory::scan_inventory,
+            commands::skill_files::list_skill_files,
+            commands::skill_files::read_skill_file
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
