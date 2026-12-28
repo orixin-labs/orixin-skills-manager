@@ -1,6 +1,6 @@
 [package]
 name = "orixin-skills-manager"
-version = "1.0.0"
+version = "1.0.1"
 description = "Desktop manager for Orixin Labs AI skills"
 authors = ["Orixin Labs"]
 license = "MIT"

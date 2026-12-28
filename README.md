@@ -1,6 +1,6 @@
 # Orixin Skills Manager
 
-Orixin Skills Manager v1.0.0 is a local Windows desktop app for managing agent
+Orixin Skills Manager v1.0.1 is a local Windows desktop app for managing agent
 skills in `~/.agents/skills`. It reads the CLI-compatible
 `.agents/.skill-lock.json` and checks common agent skill folders for Windows
 Junction or symbolic-link hubs.
@@ -31,7 +31,7 @@ Open Font License; see [`src/assets/fonts/OFL.txt`](src/assets/fonts/OFL.txt).
 
 ## Release & Downloads
 
-The current release is v1.0.0. GitHub Releases publishes the Windows NSIS setup
+The current release is v1.0.1. GitHub Releases publishes the Windows NSIS setup
 `.exe`, `.msi`, and `SHA256SUMS.txt` when a `v*` tag is pushed.
 
 These builds are currently unsigned. Windows SmartScreen may show a warning
