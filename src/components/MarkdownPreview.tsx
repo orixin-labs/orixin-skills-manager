@@ -4,6 +4,29 @@ import { CopyButton } from "./ui";
 
 type LinkHandler = (event: MouseEvent, href: string) => void;
 
+function formatFrontmatterValue(value: string) {
+  const lines = value.split("\n");
+  const hasNestedYamlEntries = lines.some((line) => {
+    const trimmed = line.trimStart();
+    return (
+      trimmed.length < line.length &&
+      /^(?:[A-Za-z0-9_.-]+:\s*|[-?]\s)/.test(trimmed)
+    );
+  });
+  const normalized = lines.map((line) => line.trim());
+
+  if (hasNestedYamlEntries) {
+    return normalized.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  }
+
+  return normalized
+    .join("\n")
+    .trim()
+    .split(/\n{2,}/)
+    .map((paragraph) => paragraph.split("\n").filter(Boolean).join(" "))
+    .join("\n\n");
+}
+
 export function MarkdownPreview({ source }: { source: string }) {
   const blocks = useMemo(() => parseMarkdown(source), [source]);
   const container = useRef<HTMLDivElement>(null);
@@ -65,7 +88,7 @@ function Blocks({
                 {block.entries.map((entry, position) => (
                   <div key={position}>
                     <dt>{entry.key}</dt>
-                    <dd>{entry.value || "—"}</dd>
+                  <dd>{formatFrontmatterValue(entry.value) || "—"}</dd>
                   </div>
                 ))}
               </dl>

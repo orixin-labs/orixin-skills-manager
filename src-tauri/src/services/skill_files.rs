@@ -42,7 +42,10 @@ fn canonical_skills_dir() -> Result<PathBuf, String> {
     Ok(home.join(".agents").join("skills"))
 }
 
-fn list_skill_files_in(skills_dir: &Path, skill_id: &str) -> Result<SkillFilesSummary, String> {
+pub(super) fn list_skill_files_in(
+    skills_dir: &Path,
+    skill_id: &str,
+) -> Result<SkillFilesSummary, String> {
     let root = resolve_skill_root(skills_dir, skill_id)?;
     let mut queue = VecDeque::from([(root.clone(), String::new())]);
     let mut files = Vec::new();
@@ -129,7 +132,7 @@ fn list_skill_files_in(skills_dir: &Path, skill_id: &str) -> Result<SkillFilesSu
     })
 }
 
-fn read_skill_file_in(
+pub(super) fn read_skill_file_in(
     skills_dir: &Path,
     skill_id: &str,
     relative_path: &str,

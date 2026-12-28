@@ -1,6 +1,6 @@
 [package]
 name = "orixin-skills-manager"
-version = "0.1.0"
+version = "1.0.0"
 description = "Desktop manager for Orixin Labs AI skills"
 authors = ["Orixin Labs"]
 license = "MIT"
@@ -24,7 +24,12 @@ tauri-build = { version = "2.8.1", features = [] }
 [dependencies]
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+sha1 = "0.10"
+sha2 = "0.10"
 tauri = { version = "2.13.1", features = [] }
+tauri-plugin-dialog = "2"
+ureq = { version = "3.6", default-features = false, features = ["native-tls"] }
+url = "2.5"
 
 [dev-dependencies]
 tempfile = "3.27.0"

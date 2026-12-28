@@ -1,4 +1,4 @@
-import { ArrowUpRight, Boxes, CircleAlert, GitBranch, Link2, PackageOpen } from "lucide-react";
+import { ArrowUpRight, Boxes, CircleAlert, Link2, PackageOpen, Plus, ShieldCheck } from "lucide-react";
 import { agentLinkState } from "../lib/labels";
 import type { InventorySnapshot, SkillSource } from "../lib/types";
 import { MetricCard, Panel, PanelHeading, StatusPill } from "./ui";
@@ -14,10 +14,12 @@ export function OverviewPage({
   snapshot,
   onBrowseSkills,
   onBrowseLinks,
+  onAddSkill,
 }: {
   snapshot: InventorySnapshot;
   onBrowseSkills: () => void;
   onBrowseLinks: () => void;
+  onAddSkill: () => void;
 }) {
   const { counts } = snapshot;
   const topSources = [...snapshot.sources]
@@ -120,12 +122,15 @@ export function OverviewPage({
       </div>
 
       <div className="inventory-banner">
-        <div className="banner-icon"><GitBranch aria-hidden="true" size={18} /></div>
+        <div className="banner-icon"><ShieldCheck aria-hidden="true" size={18} /></div>
         <div>
-          <strong>Read-only workspace</strong>
-          <p>Inspects the CLI lockfile and local skill folders without modifying either.</p>
+          <strong>Backup-protected workspace</strong>
+          <p>Every install, update, registration, and uninstall backs up your lockfile and skill folders before writing.</p>
         </div>
-        <StatusPill tone="accent">Read-only</StatusPill>
+        <button type="button" className="primary-button compact" onClick={onAddSkill}>
+          <Plus aria-hidden="true" size={15} />
+          <span>Add Skill</span>
+        </button>
       </div>
     </div>
   );

@@ -1,0 +1,206 @@
+name: Windows release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Verify tag and application versions
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:RELEASE_TAG
+          if (-not $tag.StartsWith('v', [System.StringComparison]::Ordinal)) {
+            throw "Expected a v-prefixed release tag, received '$tag'."
+          }
+          $expectedVersion = $tag.Substring(1)
+
+          $packageVersion = [string]((Get-Content -LiteralPath 'package.json' -Raw | ConvertFrom-Json).version)
+          $tauriVersion = [string]((Get-Content -LiteralPath 'src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json).version)
+          $cargoManifest = Get-Content -LiteralPath 'src-tauri/Cargo.toml' -Raw
+          $cargoVersionMatch = [System.Text.RegularExpressions.Regex]::Match(
+            $cargoManifest,
+            '(?m)^version\s*=\s*"([^"]+)"'
+          )
+          if (-not $cargoVersionMatch.Success) {
+            throw 'Could not read the package version from src-tauri/Cargo.toml.'
+          }
+          $cargoVersion = $cargoVersionMatch.Groups[1].Value
+
+          $versions = [ordered]@{
+            'package.json' = $packageVersion
+            'src-tauri/Cargo.toml' = $cargoVersion
+            'src-tauri/tauri.conf.json' = $tauriVersion
+          }
+          foreach ($entry in $versions.GetEnumerator()) {
+            if ($entry.Value -cne $expectedVersion) {
+              throw "Release tag '$tag' requires version '$expectedVersion', but $($entry.Key) has '$($entry.Value)'."
+            }
+          }
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install Node dependencies
+        shell: pwsh
+        run: npm ci
+
+      - name: Type-check frontend
+        shell: pwsh
+        run: npx --no-install tsc --noEmit
+
+      - name: Check Rust formatting
+        shell: pwsh
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
+
+      - name: Run Rust tests
+        shell: pwsh
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Build Windows installers
+        shell: pwsh
+        run: npm run tauri -- build --bundles nsis,msi --ci
+
+      - name: Collect installers and create checksums
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $nsisDirectory = 'src-tauri/target/release/bundle/nsis'
+          $msiDirectory = 'src-tauri/target/release/bundle/msi'
+          $nsisInstallers = @(Get-ChildItem -LiteralPath $nsisDirectory -Filter '*.exe' -File -ErrorAction Stop)
+          $msiInstallers = @(Get-ChildItem -LiteralPath $msiDirectory -Filter '*.msi' -File -ErrorAction Stop)
+          if ($nsisInstallers.Count -eq 0) {
+            throw "No NSIS setup executable was found in '$nsisDirectory'."
+          }
+          if ($msiInstallers.Count -eq 0) {
+            throw "No MSI installer was found in '$msiDirectory'."
+          }
+
+          if (Test-Path -LiteralPath 'release-assets') {
+            Remove-Item -LiteralPath 'release-assets' -Recurse -Force
+          }
+          New-Item -ItemType Directory -Path 'release-assets' | Out-Null
+          Copy-Item -LiteralPath $nsisInstallers.FullName -Destination 'release-assets'
+          Copy-Item -LiteralPath $msiInstallers.FullName -Destination 'release-assets'
+
+          $checksumLines = @(
+            Get-ChildItem -LiteralPath 'release-assets' -File |
+              Sort-Object Name |
+              ForEach-Object {
+                $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+                "$hash  $($_.Name)"
+              }
+          )
+          if ($checksumLines.Count -eq 0) {
+            throw 'No installer files were available for checksum generation.'
+          }
+          $checksumText = ($checksumLines -join "`n") + "`n"
+          $utf8WithoutBom = [System.Text.UTF8Encoding]::new($false)
+          [System.IO.File]::WriteAllText(
+            (Join-Path 'release-assets' 'SHA256SUMS.txt'),
+            $checksumText,
+            $utf8WithoutBom
+          )
+
+      - name: Upload Windows installers and checksums
+        uses: actions/upload-artifact@v4
+        with:
+          name: orixin-skills-manager-windows
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - name: Download Windows release assets
+        uses: actions/download-artifact@v4
+        with:
+          name: orixin-skills-manager-windows
+          path: release-assets
+
+      - name: Create or update GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:GITHUB_REF_NAME
+          $files = @(
+            Get-ChildItem -LiteralPath 'release-assets' -File |
+              Sort-Object Name |
+              ForEach-Object { $_.FullName }
+          )
+          if ($files.Count -lt 3) {
+            throw 'Expected both installer files and SHA256SUMS.txt in the release artifact.'
+          }
+
+          $viewArguments = @('release', 'view', $tag, '--repo', $env:GH_REPO)
+          & gh @viewArguments *> $null
+          $releaseExists = $LASTEXITCODE -eq 0
+
+          if ($releaseExists) {
+            $editArguments = @('release', 'edit', $tag, '--repo', $env:GH_REPO, '--title', "Orixin Skills Manager $tag")
+            if ($tag.Contains('-')) {
+              $editArguments += '--prerelease'
+            }
+            & gh @editArguments
+            if ($LASTEXITCODE -ne 0) {
+              throw "Could not update the existing GitHub Release for '$tag'."
+            }
+
+            $uploadArguments = @('release', 'upload', $tag, '--repo', $env:GH_REPO, '--clobber') + $files
+            & gh @uploadArguments
+            if ($LASTEXITCODE -ne 0) {
+              throw "Could not upload release assets for '$tag'."
+            }
+          } else {
+            $createArguments = @(
+              'release', 'create', $tag,
+              '--repo', $env:GH_REPO,
+              '--title', "Orixin Skills Manager $tag",
+              '--generate-notes'
+            )
+            if ($tag.Contains('-')) {
+              $createArguments += '--prerelease'
+            }
+            $createArguments += $files
+            & gh @createArguments
+            if ($LASTEXITCODE -ne 0) {
+              throw "Could not create the GitHub Release for '$tag'."
+            }
+          }

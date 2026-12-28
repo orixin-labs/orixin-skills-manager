@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ArrowUpRight, Check, CircleAlert, CircleCheck, Copy, Info } from "lucide-react";
-import { ORIGIN_LABEL, STATUS_BADGE, type PillTone } from "../lib/labels";
-import type { SkillOrigin, SkillStatus } from "../lib/types";
+import { STATUS_BADGE, originPillDisplay, type PillTone } from "../lib/labels";
+import type { SkillOrigin, SkillStatus, SourceKind } from "../lib/types";
 
 export function PageIntro({
   title,
@@ -68,8 +68,17 @@ export function StatusBadge({ status }: { status: SkillStatus }) {
   return <StatusPill tone={tone}>{label}</StatusPill>;
 }
 
-export function OriginPill({ origin }: { origin: SkillOrigin }) {
-  return <span className={`origin-pill origin-${origin}`}>{ORIGIN_LABEL[origin]}</span>;
+export function OriginPill({
+  origin,
+  sourceKind,
+  sourceType,
+}: {
+  origin: SkillOrigin;
+  sourceKind?: SourceKind | null;
+  sourceType?: string | null;
+}) {
+  const { label, className } = originPillDisplay(origin, sourceKind, sourceType);
+  return <span className={`origin-pill ${className}`}>{label}</span>;
 }
 
 function useCopyFeedback(value: string) {

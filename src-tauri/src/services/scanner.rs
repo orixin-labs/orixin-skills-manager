@@ -93,7 +93,7 @@ fn scan_inventory_from_paths(
             counts.missing_skill_md += 1;
         }
 
-        let (source_id, source_kind, source_locator, repo_slug, subpath) =
+        let (source_id, source_kind, source_type, source_locator, repo_slug, subpath) =
             source_metadata(lock_entry, &mut sources);
         let origin = if system {
             SkillOrigin::System
@@ -126,6 +126,7 @@ fn scan_inventory_from_paths(
                 .and_then(|metadata| metadata.version.clone()),
             source_id,
             source_kind,
+            source_type,
             source_locator,
             repo_slug,
             subpath,
@@ -150,7 +151,7 @@ fn scan_inventory_from_paths(
             continue;
         }
         counts.lockfile_orphans += 1;
-        let (source_id, source_kind, source_locator, repo_slug, subpath) =
+        let (source_id, source_kind, source_type, source_locator, repo_slug, subpath) =
             source_metadata(Some(lock_entry), &mut sources);
         skills.push(SkillRecord {
             id: id.clone(),
@@ -159,6 +160,7 @@ fn scan_inventory_from_paths(
             version: None,
             source_id,
             source_kind,
+            source_type,
             source_locator,
             repo_slug,
             subpath,
@@ -291,9 +293,10 @@ fn source_metadata(
     Option<String>,
     Option<String>,
     Option<String>,
+    Option<String>,
 ) {
     let Some(entry) = entry else {
-        return (None, None, None, None, None);
+        return (None, None, None, None, None, None);
     };
     let locator = entry
         .source_url
@@ -303,15 +306,44 @@ fn source_metadata(
         .filter(|locator| !locator.is_empty())
         .map(str::to_string);
     let Some(locator) = locator else {
-        return (None, None, None, None, entry.skill_path.clone());
+        return (
+            None,
+            None,
+            entry.source_type.clone(),
+            None,
+            None,
+            entry.skill_path.clone(),
+        );
     };
-    let kind = source_kind(entry.source_type.as_deref(), &locator);
+    let kind = source_kind(
+        entry.source_type.as_deref(),
+        entry.source.as_deref(),
+        entry.source_url.as_deref(),
+        &locator,
+    );
     let id = format!("{}:{locator}", source_kind_name(kind));
-    let repo_slug = derive_repo_slug(entry.source.as_deref(), &locator);
-    let display_name = repo_slug
-        .clone()
-        .or_else(|| entry.source.clone())
-        .unwrap_or_else(|| locator.clone());
+    let repo_slug = match kind {
+        SourceKind::GitRepo => derive_repo_slug(entry.source.as_deref(), &locator),
+        SourceKind::LocalFolder | SourceKind::LocalFile => entry.source.clone(),
+        SourceKind::RemoteUrl => None,
+    };
+    let display_name = match kind {
+        SourceKind::GitRepo => repo_slug
+            .clone()
+            .or_else(|| entry.source.clone())
+            .unwrap_or_else(|| locator.clone()),
+        SourceKind::LocalFolder | SourceKind::LocalFile => entry
+            .source
+            .as_deref()
+            .and_then(|s| {
+                Path::new(s)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+            })
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| locator.clone()),
+        SourceKind::RemoteUrl => locator.clone(),
+    };
 
     sources
         .entry(id.clone())
@@ -332,25 +364,44 @@ fn source_metadata(
     (
         Some(id),
         Some(kind),
+        entry.source_type.clone(),
         Some(locator),
         repo_slug,
         entry.skill_path.clone(),
     )
 }
 
-fn source_kind(source_type: Option<&str>, locator: &str) -> SourceKind {
+pub(crate) fn source_kind(
+    source_type: Option<&str>,
+    source: Option<&str>,
+    source_url: Option<&str>,
+    locator: &str,
+) -> SourceKind {
+    let is_markdown_path = |value: &str| {
+        let lower = value.trim().to_ascii_lowercase();
+        lower.ends_with(".md") || lower.ends_with(".markdown")
+    };
     match source_type
         .unwrap_or_default()
         .to_ascii_lowercase()
         .as_str()
     {
         "github" | "git" | "git_repo" => SourceKind::GitRepo,
-        "local_folder" => SourceKind::LocalFolder,
+        "remote-url" | "remote_url" => SourceKind::RemoteUrl,
         "local_file" => SourceKind::LocalFile,
-        "remote_url" => SourceKind::RemoteUrl,
+        "local" | "local_folder" => {
+            if source.is_some_and(is_markdown_path)
+                && source_url.is_none_or(|url| url.trim().is_empty())
+            {
+                SourceKind::LocalFile
+            } else {
+                SourceKind::LocalFolder
+            }
+        }
         _ if locator.starts_with("https://") || locator.starts_with("http://") => {
             SourceKind::RemoteUrl
         }
+        _ if is_markdown_path(locator) => SourceKind::LocalFile,
         _ => SourceKind::LocalFolder,
     }
 }
@@ -690,5 +741,49 @@ mod tests {
         assert_eq!(claude.link_type, "directory");
         assert_eq!(claude.item_count, Some(1));
         assert!(links.iter().any(|item| item.link_type == "missing"));
+    }
+
+    #[test]
+    fn classifies_git_local_folder_local_file_and_remote_url_sources() {
+        assert_eq!(
+            source_kind(Some("github"), Some("acme/repo"), None, "acme/repo"),
+            SourceKind::GitRepo
+        );
+        assert_eq!(
+            source_kind(
+                Some("git"),
+                Some("git.example.com/team/r"),
+                None,
+                "git.example.com/team/r"
+            ),
+            SourceKind::GitRepo
+        );
+        assert_eq!(
+            source_kind(
+                Some("local"),
+                Some("C:\\skills\\my-skill"),
+                None,
+                "C:\\skills\\my-skill"
+            ),
+            SourceKind::LocalFolder
+        );
+        assert_eq!(
+            source_kind(
+                Some("local"),
+                Some("C:\\docs\\guide.md"),
+                None,
+                "C:\\docs\\guide.md"
+            ),
+            SourceKind::LocalFile
+        );
+        assert_eq!(
+            source_kind(
+                Some("remote-url"),
+                Some("https://example.com/SKILL.md"),
+                Some("https://example.com/SKILL.md"),
+                "https://example.com/SKILL.md"
+            ),
+            SourceKind::RemoteUrl
+        );
     }
 }

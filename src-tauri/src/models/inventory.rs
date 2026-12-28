@@ -55,6 +55,7 @@ pub struct SkillRecord {
     pub version: Option<String>,
     pub source_id: Option<String>,
     pub source_kind: Option<SourceKind>,
+    pub source_type: Option<String>,
     pub source_locator: Option<String>,
     pub repo_slug: Option<String>,
     pub subpath: Option<String>,

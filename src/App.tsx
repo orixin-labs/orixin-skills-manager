@@ -3,6 +3,7 @@ import { RefreshCw } from "lucide-react";
 import { version as packageVersion } from "../package.json";
 import markUrl from "./assets/orixin-labs-mark.png";
 import { AboutPage } from "./components/AboutPage";
+import { AddSkillModal, type AddSkillMode } from "./components/AddSkillModal";
 import { AgentLinksPage } from "./components/AgentLinksPage";
 import { OverviewPage } from "./components/OverviewPage";
 import { Sidebar, type AppSection } from "./components/Sidebar";
@@ -10,7 +11,7 @@ import { SkillsPage } from "./components/SkillsPage";
 import { SourcesPage } from "./components/SourcesPage";
 import { Notice, StatusPill } from "./components/ui";
 import { scanInventory, type InventoryResult } from "./lib/tauri";
-import type { InventorySnapshot } from "./lib/types";
+import type { InventorySnapshot, SourceKind, StagePreview, StageSourceRequest } from "./lib/types";
 
 const SECTION_TITLES: Record<AppSection, string> = {
   overview: "Overview",
@@ -20,10 +21,19 @@ const SECTION_TITLES: Record<AppSection, string> = {
   about: "About",
 };
 
+interface ModalState {
+  initialKind: SourceKind;
+  initialPreview: StagePreview | null;
+  mode: AddSkillMode;
+  retryRequest: StageSourceRequest | null;
+  existingCommits: string[];
+}
+
 function App() {
   const [active, setActive] = useState<AppSection>("overview");
   const [result, setResult] = useState<InventoryResult | null>(null);
   const [loading, setLoading] = useState(true);
+  const [addModal, setAddModal] = useState<ModalState | null>(null);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -39,9 +49,43 @@ function App() {
   const snapshot: InventorySnapshot | null =
     result?.kind === "connected" ? result.snapshot : null;
 
+  const openAddSkill = useCallback((kind: SourceKind = "git_repo") => {
+    setAddModal({
+      initialKind: kind,
+      initialPreview: null,
+      mode: "add",
+      retryRequest: null,
+      existingCommits: [],
+    });
+  }, []);
+
+  const openUpdatePreview = useCallback(
+    (
+      preview: StagePreview,
+      retryRequest: StageSourceRequest | null,
+      existingCommits: string[],
+    ) => {
+      setAddModal({
+        initialKind: preview.sourceKind,
+        initialPreview: preview,
+        mode: "update",
+        retryRequest,
+        existingCommits,
+      });
+    },
+    [],
+  );
+
   function renderSection() {
     if (active === "about") {
-      return <AboutPage snapshot={snapshot} version={packageVersion} markUrl={markUrl} />;
+      return (
+        <AboutPage
+          snapshot={snapshot}
+          version={packageVersion}
+          markUrl={markUrl}
+          onRestored={() => void refresh()}
+        />
+      );
     }
     if (!snapshot) {
       return (
@@ -63,12 +107,26 @@ function App() {
             snapshot={snapshot}
             onBrowseSkills={() => setActive("skills")}
             onBrowseLinks={() => setActive("agent-links")}
+            onAddSkill={() => openAddSkill("git_repo")}
           />
         );
       case "skills":
-        return <SkillsPage skills={snapshot.skills} />;
+        return (
+          <SkillsPage
+            skills={snapshot.skills}
+            onAddSkill={() => openAddSkill("git_repo")}
+            onOpenUpdatePreview={openUpdatePreview}
+            onChanged={() => void refresh()}
+          />
+        );
       case "sources":
-        return <SourcesPage snapshot={snapshot} />;
+        return (
+          <SourcesPage
+            snapshot={snapshot}
+            onAddSkill={openAddSkill}
+            onOpenUpdatePreview={openUpdatePreview}
+          />
+        );
       case "agent-links":
         return <AgentLinksPage snapshot={snapshot} />;
     }
@@ -92,7 +150,7 @@ function App() {
           <div className="topbar-actions">
             <StatusPill tone={snapshot ? "good" : "neutral"}>
               <span className="status-live-dot" />
-              {snapshot ? "Local scan" : "Read only"}
+              {snapshot ? "Local scan" : "Offline"}
             </StatusPill>
             <button
               type="button"
@@ -134,6 +192,18 @@ function App() {
           <span>Local data stays on this device</span>
         </footer>
       </div>
+
+      {addModal && (
+        <AddSkillModal
+          initialKind={addModal.initialKind}
+          initialPreview={addModal.initialPreview}
+          mode={addModal.mode}
+          retryRequest={addModal.retryRequest}
+          existingCommits={addModal.existingCommits}
+          onClose={() => setAddModal(null)}
+          onInstalled={() => void refresh()}
+        />
+      )}
     </div>
   );
 }

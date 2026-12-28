@@ -1,10 +1,22 @@
 import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Maximize2, Minimize2, Search, X } from "lucide-react";
-import { ORIGIN_LABEL } from "../lib/labels";
-import type { SkillOrigin, SkillRecord } from "../lib/types";
+import {
+  BookPlus,
+  Loader2,
+  Maximize2,
+  Minimize2,
+  Plus,
+  RefreshCw,
+  Search,
+  Trash2,
+  X,
+} from "lucide-react";
+import { ORIGIN_LABEL, originPillDisplay } from "../lib/labels";
+import { stageSourceUpdate } from "../lib/tauri";
+import type { SkillOrigin, SkillRecord, StagePreview, StageSourceRequest } from "../lib/types";
 import { useModalDialog } from "../lib/useModalDialog";
+import { RegisterSkillModal, UninstallSkillModal } from "./SkillActionModals";
 import { SkillFileViewer, useSkillFiles } from "./SkillFileViewer";
-import { CopyButton, HashValue, OriginPill, PageIntro, StatusBadge } from "./ui";
+import { CopyButton, HashValue, Notice, OriginPill, PageIntro, StatusBadge } from "./ui";
 
 type OriginFilter = "all" | SkillOrigin | "broken";
 
@@ -30,7 +42,21 @@ function searchableText(skill: SkillRecord) {
     .toLowerCase();
 }
 
-export function SkillsPage({ skills }: { skills: SkillRecord[] }) {
+export function SkillsPage({
+  skills,
+  onAddSkill,
+  onOpenUpdatePreview,
+  onChanged,
+}: {
+  skills: SkillRecord[];
+  onAddSkill: () => void;
+  onOpenUpdatePreview: (
+    preview: StagePreview,
+    retryRequest: StageSourceRequest | null,
+    existingCommits: string[],
+  ) => void;
+  onChanged: () => void;
+}) {
   const [query, setQuery] = useState("");
   const [origin, setOrigin] = useState<OriginFilter>("all");
   const [sourceId, setSourceId] = useState("all");
@@ -55,8 +81,16 @@ export function SkillsPage({ skills }: { skills: SkillRecord[] }) {
     <div className="page-stack">
       <PageIntro
         title="Skills"
-        description="Search the local inventory and inspect its CLI metadata."
-        aside={<span className="result-count tabular-nums">{filtered.length} shown</span>}
+        description="Search the local inventory, inspect files, and manage installed skills."
+        aside={
+          <div className="intro-actions">
+            <span className="result-count tabular-nums">{filtered.length} shown</span>
+            <button type="button" className="primary-button" onClick={onAddSkill}>
+              <Plus aria-hidden="true" size={15} />
+              <span>Add Skill</span>
+            </button>
+          </div>
+        }
       />
 
       <div className="skill-controls">
@@ -122,7 +156,13 @@ export function SkillsPage({ skills }: { skills: SkillRecord[] }) {
                 <small>{skill.description || skill.id}</small>
               </span>
             </span>
-            <span><OriginPill origin={skill.origin} /></span>
+            <span>
+              <OriginPill
+                origin={skill.origin}
+                sourceKind={skill.sourceKind}
+                sourceType={skill.sourceType}
+              />
+            </span>
             <span className="row-secondary source-cell">{skill.repoSlug ?? skill.pluginName ?? "—"}</span>
             <span><StatusBadge status={skill.status} /></span>
           </button>
@@ -141,6 +181,14 @@ export function SkillsPage({ skills }: { skills: SkillRecord[] }) {
           key={`${selected.origin}:${selected.id}`}
           skill={selected}
           onClose={() => setSelected(null)}
+          onOpenUpdatePreview={(preview, retryRequest, existingCommits) => {
+            setSelected(null);
+            onOpenUpdatePreview(preview, retryRequest, existingCommits);
+          }}
+          onChanged={() => {
+            setSelected(null);
+            onChanged();
+          }}
         />
       )}
     </div>
@@ -154,17 +202,64 @@ const DRAWER_TABS: { id: DrawerTab; label: string }[] = [
   { id: "metadata", label: "Metadata" },
 ];
 
-function SkillDrawer({ skill, onClose }: { skill: SkillRecord; onClose: () => void }) {
+function SkillDrawer({
+  skill,
+  onClose,
+  onOpenUpdatePreview,
+  onChanged,
+}: {
+  skill: SkillRecord;
+  onClose: () => void;
+  onOpenUpdatePreview: (
+    preview: StagePreview,
+    retryRequest: StageSourceRequest | null,
+    existingCommits: string[],
+  ) => void;
+  onChanged: () => void;
+}) {
   const dialog = useModalDialog(onClose);
   const listing = useSkillFiles(skill.id);
   const [expanded, setExpanded] = useState(false);
   const [chosenTab, setChosenTab] = useState<DrawerTab | null>(null);
+  const [showRegister, setShowRegister] = useState(false);
+  const [showUninstall, setShowUninstall] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+
   const hasFiles =
     listing.kind === "loading" || (listing.kind === "ok" && listing.data.files.length > 0);
   const tab = chosenTab ?? (skill.hasSkillMd || hasFiles ? "files" : "metadata");
   const separator = skill.path.includes("\\") ? "\\" : "/";
   const shortPath = `…${separator}${skill.path.split(/[\\/]/).slice(-3).join(separator)}`;
   const SizeIcon = expanded ? Minimize2 : Maximize2;
+  const isProtected = skill.isSystem || skill.id.startsWith(".");
+  const canRegister = !isProtected && skill.origin === "untracked_local" && skill.hasSkillMd;
+  const canCheckUpdate = !isProtected && skill.sourceKind === "git_repo";
+  const canUninstall = !isProtected;
+
+  async function handleCheckUpdate() {
+    setActionError(null);
+    setCheckingUpdate(true);
+    const res = await stageSourceUpdate(skill.id);
+    setCheckingUpdate(false);
+    if (res.kind === "ok") {
+      const normalizedSubpath = skill.subpath
+        ? skill.subpath.replace(/\\/g, "/").replace(/\/SKILL\.md$/i, "")
+        : null;
+      const retryRequest: StageSourceRequest | null = skill.sourceLocator
+        ? {
+            kind: "git_repo",
+            input: skill.sourceLocator,
+            subpath: normalizedSubpath && normalizedSubpath !== "SKILL.md" ? normalizedSubpath : null,
+          }
+        : null;
+      onOpenUpdatePreview(res.data, retryRequest, skill.commit ? [skill.commit] : []);
+    } else if (res.kind === "error") {
+      setActionError(res.message);
+    } else {
+      setActionError("Update checks require the desktop app.");
+    }
+  }
 
   function switchTab(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
@@ -174,82 +269,150 @@ function SkillDrawer({ skill, onClose }: { skill: SkillRecord; onClose: () => vo
   }
 
   return (
-    <dialog
-      {...dialog}
-      className={`skill-drawer ${expanded ? "w-full" : "w-[min(94vw,980px)]"}`}
-      aria-labelledby="skill-drawer-title"
-    >
-      <div className="drawer-body">
-        <header className="drawer-header">
-          <div className="drawer-title-row">
-            <h2 id="skill-drawer-title">{skill.name}</h2>
-            <StatusBadge status={skill.status} />
-            <OriginPill origin={skill.origin} />
-            <div className="drawer-actions">
-              <button type="button" className="size-toggle" onClick={() => setExpanded(!expanded)}>
-                <SizeIcon aria-hidden="true" size={13} />
-                <span>{expanded ? "Compact" : "Expand"}</span>
-              </button>
+    <>
+      <dialog
+        {...dialog}
+        className={`skill-drawer ${expanded ? "w-full" : "w-[min(94vw,980px)]"}`}
+        aria-labelledby="skill-drawer-title"
+      >
+        <div className="drawer-body">
+          <header className="drawer-header">
+            <div className="drawer-title-row">
+              <h2 id="skill-drawer-title">{skill.name}</h2>
+              <StatusBadge status={skill.status} />
+              <OriginPill
+                origin={skill.origin}
+                sourceKind={skill.sourceKind}
+                sourceType={skill.sourceType}
+              />
+              <div className="drawer-actions">
+                <button type="button" className="size-toggle" onClick={() => setExpanded(!expanded)}>
+                  <SizeIcon aria-hidden="true" size={13} />
+                  <span>{expanded ? "Compact" : "Expand"}</span>
+                </button>
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label="Close skill details"
+                  onClick={onClose}
+                >
+                  <X aria-hidden="true" size={18} />
+                </button>
+              </div>
+            </div>
+            <p className="drawer-description" title={skill.description ?? undefined}>
+              {skill.description || "No description in SKILL.md frontmatter."}
+            </p>
+            <div className="drawer-meta">
+              <span className="drawer-check">
+                <span className={`check-mark ${skill.hasSkillMd ? "is-good" : "is-bad"}`} />
+                SKILL.md {skill.hasSkillMd ? "present" : "missing"}
+              </span>
+              <span className="drawer-check">
+                <span className={`check-mark ${skill.hasFrontmatter ? "is-good" : "is-bad"}`} />
+                Frontmatter {skill.hasFrontmatter ? "parsed" : "not found / invalid"}
+              </span>
+              <span className="drawer-path">
+                <code title={skill.path}>{shortPath}</code>
+                <CopyButton value={skill.path} label="Copy skill folder path" iconOnly />
+              </span>
+            </div>
+
+            {(canRegister || canCheckUpdate || canUninstall) && (
+              <div className="drawer-lifecycle-bar">
+                {canRegister && (
+                  <button
+                    type="button"
+                    className="secondary-button compact"
+                    onClick={() => setShowRegister(true)}
+                  >
+                    <BookPlus aria-hidden="true" size={14} />
+                    <span>Register in Lockfile</span>
+                  </button>
+                )}
+                {canCheckUpdate && (
+                  <button
+                    type="button"
+                    className="secondary-button compact"
+                    disabled={checkingUpdate}
+                    onClick={() => void handleCheckUpdate()}
+                  >
+                    {checkingUpdate ? (
+                      <Loader2 aria-hidden="true" size={14} className="refresh-spinning" />
+                    ) : (
+                      <RefreshCw aria-hidden="true" size={14} />
+                    )}
+                    <span>{checkingUpdate ? "Checking…" : "Check for Update"}</span>
+                  </button>
+                )}
+                {canUninstall && (
+                  <button
+                    type="button"
+                    className="danger-ghost-button compact"
+                    onClick={() => setShowUninstall(true)}
+                  >
+                    <Trash2 aria-hidden="true" size={14} />
+                    <span>Uninstall</span>
+                  </button>
+                )}
+              </div>
+            )}
+            {actionError && (
+              <div className="drawer-inline-error">
+                <Notice kind="error" title="Action failed">
+                  {actionError}
+                </Notice>
+              </div>
+            )}
+          </header>
+
+          <div className="drawer-tabs" role="tablist" aria-label="Skill details" onKeyDown={switchTab}>
+            {DRAWER_TABS.map(({ id, label }) => (
               <button
                 type="button"
-                className="icon-button"
-                aria-label="Close skill details"
-                onClick={onClose}
+                role="tab"
+                key={id}
+                id={`skill-tab-${id}`}
+                aria-selected={tab === id}
+                aria-controls="skill-tab-panel"
+                tabIndex={tab === id ? 0 : -1}
+                onClick={() => setChosenTab(id)}
               >
-                <X aria-hidden="true" size={18} />
+                {label}
               </button>
+            ))}
+          </div>
+
+          <div
+            className="drawer-panel"
+            role="tabpanel"
+            id="skill-tab-panel"
+            aria-labelledby={`skill-tab-${tab}`}
+          >
+            {/* Kept mounted so the selected file survives a visit to Metadata. */}
+            <div className="drawer-files" hidden={tab !== "files"}>
+              <SkillFileViewer listing={listing} />
             </div>
+            {tab === "metadata" && <SkillMetadata skill={skill} />}
           </div>
-          <p className="drawer-description" title={skill.description ?? undefined}>
-            {skill.description || "No description in SKILL.md frontmatter."}
-          </p>
-          <div className="drawer-meta">
-            <span className="drawer-check">
-              <span className={`check-mark ${skill.hasSkillMd ? "is-good" : "is-bad"}`} />
-              SKILL.md {skill.hasSkillMd ? "present" : "missing"}
-            </span>
-            <span className="drawer-check">
-              <span className={`check-mark ${skill.hasFrontmatter ? "is-good" : "is-bad"}`} />
-              Frontmatter {skill.hasFrontmatter ? "parsed" : "not found / invalid"}
-            </span>
-            <span className="drawer-path">
-              <code title={skill.path}>{shortPath}</code>
-              <CopyButton value={skill.path} label="Copy skill folder path" iconOnly />
-            </span>
-          </div>
-        </header>
-
-        <div className="drawer-tabs" role="tablist" aria-label="Skill details" onKeyDown={switchTab}>
-          {DRAWER_TABS.map(({ id, label }) => (
-            <button
-              type="button"
-              role="tab"
-              key={id}
-              id={`skill-tab-${id}`}
-              aria-selected={tab === id}
-              aria-controls="skill-tab-panel"
-              tabIndex={tab === id ? 0 : -1}
-              onClick={() => setChosenTab(id)}
-            >
-              {label}
-            </button>
-          ))}
         </div>
+      </dialog>
 
-        <div
-          className="drawer-panel"
-          role="tabpanel"
-          id="skill-tab-panel"
-          aria-labelledby={`skill-tab-${tab}`}
-        >
-          {/* Kept mounted so the selected file survives a visit to Metadata. */}
-          <div className="drawer-files" hidden={tab !== "files"}>
-            <SkillFileViewer listing={listing} />
-          </div>
-          {tab === "metadata" && <SkillMetadata skill={skill} />}
-        </div>
-      </div>
-    </dialog>
+      {showRegister && (
+        <RegisterSkillModal
+          skill={skill}
+          onClose={() => setShowRegister(false)}
+          onCompleted={onChanged}
+        />
+      )}
+      {showUninstall && (
+        <UninstallSkillModal
+          skill={skill}
+          onClose={() => setShowUninstall(false)}
+          onCompleted={onChanged}
+        />
+      )}
+    </>
   );
 }
 
@@ -257,7 +420,9 @@ function SkillMetadata({ skill }: { skill: SkillRecord }) {
   return (
     <div className="drawer-metadata">
       <dl className="detail-grid">
-        <DetailItem label="Origin">{ORIGIN_LABEL[skill.origin]}</DetailItem>
+        <DetailItem label="Origin">
+          {originPillDisplay(skill.origin, skill.sourceKind, skill.sourceType).label}
+        </DetailItem>
         <DetailItem label="Version">{skill.version || "—"}</DetailItem>
         <DetailItem label="Commit">{skill.commit ? <HashValue value={skill.commit} /> : "—"}</DetailItem>
         <DetailItem label="Folder hash">

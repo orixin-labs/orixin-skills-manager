@@ -56,7 +56,7 @@ export function Sidebar({ active, canonicalPath, onNavigate, markUrl }: SidebarP
         </div>
         <div className="mode-badge">
           <span className="mode-pip" />
-          Read-only mode
+          Local workspace
         </div>
       </div>
     </aside>

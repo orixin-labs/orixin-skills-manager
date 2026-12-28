@@ -62,13 +62,21 @@ export function parseMarkdown(source: string): Block[] {
 
 function parseFrontmatter(lines: string[]): Block {
   const entries: { key: string; value: string }[] = [];
+  let pendingBlankLines = 0;
   for (const line of lines) {
     const match = /^([A-Za-z0-9_.-]+):(.*)$/.exec(line);
     if (match) {
       entries.push({ key: match[1], value: unquote(match[2].trim()) });
-    } else if (line.trim() && !line.startsWith("#") && entries.length) {
+      pendingBlankLines = 0;
+    } else if (!line.trim()) {
+      if (entries.length) pendingBlankLines += 1;
+    } else if (!line.startsWith("#") && entries.length) {
       const entry = entries[entries.length - 1];
-      entry.value = entry.value ? `${entry.value}\n${line.trim()}` : line.trim();
+      const separator = "\n".repeat(1 + pendingBlankLines);
+      entry.value = entry.value
+        ? `${entry.value}${separator}${line.trimEnd()}`
+        : `${"\n".repeat(pendingBlankLines)}${line.trimEnd()}`;
+      pendingBlankLines = 0;
     }
   }
   return { type: "frontmatter", entries, raw: lines.join("\n") };
